@@ -30,20 +30,21 @@ use crate::taffy::{LeafMeasurement, TaffyLayoutEngine};
 use crate::{
     Action, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Asset,
     AsyncWindowContext, AtlasKey, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds,
-    BoxShadow, Capslock, ContentMask, Context, Corners, CursorHideMode, CursorStyle, Decorations,
-    DevicePixels, DisplayId, Edges, Entity, EntityId, EventEmitter, FileDropEvent, FocusHandle,
-    FocusId, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, HitboxId, Hsla, InputHandler,
-    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, LayoutId,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, NativeViewId, PaintedPath, Path, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Rems, Render, RenderGlyphParams, RenderImage, RenderSvgParams,
-    ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels,
-    Scene, Shadow, SharedString, Size, SpriteAnimationId, StrikethroughStyle, Style,
-    SubpixelSprite, Subscription, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility,
+    BoxShadow, Capslock, ContentMask, Context, CornerShape, Corners, CursorHideMode, CursorStyle,
+    Decorations, DevicePixels, DisplayId, Edges, Entity, EntityId, EventEmitter, FileDropEvent,
+    FocusHandle, FocusId, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, HitboxId, Hsla,
+    InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
+    Keystroke, LayoutId, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
+    MouseEvent, MouseMoveEvent, MouseUpEvent, NativeViewId, PaintedPath, Path, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Rems, Render, RenderGlyphParams,
+    RenderImage, RenderSvgParams, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
+    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimationId,
+    StrikethroughStyle, Style, SubpixelSprite, Subscription, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+    WindowVisibility,
     app::Effect,
     arena::Arena,
     element::PathHash,
@@ -5178,6 +5179,7 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
+        corner_shapes: Corners<CornerShape>,
         shadows: &[BoxShadow],
     ) {
         self.invalidator.debug_assert_paint();
@@ -5207,6 +5209,7 @@ impl Window {
                 shape_corner_radii: corner_radii
                     .map(|radius| spread_corner_radius(*radius, shadow.spread_radius))
                     .scale(scale_factor),
+                corner_shapes,
                 inset: false.into(),
                 pad: 0,
             });
@@ -5220,6 +5223,7 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
+        corner_shapes: Corners<CornerShape>,
         shadows: &[BoxShadow],
     ) {
         self.invalidator.debug_assert_paint();
@@ -5245,6 +5249,7 @@ impl Window {
                 color: shadow.color.opacity(opacity),
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                corner_shapes,
                 inset: true.into(),
                 pad: 0,
             });
@@ -5265,19 +5270,39 @@ impl Window {
 
         // A corner's inner border edge is a quarter ellipse around the
         // corner's center, with the border widths taken off its radius.
-        let corner_inset = |radius: ScaledPixels, width_x: ScaledPixels, width_y: ScaledPixels| {
-            point(
-                width_x.max(radius - (radius - width_x) * cos),
-                width_y.max(radius - (radius - width_y) * sin),
-            )
+        // For bevel and concave shapes (`exponent < 1.0`), the curve cuts
+        // inside the circular arc, so inset past the full corner box plus border.
+        let corner_inset = |radius: ScaledPixels,
+                            shape: CornerShape,
+                            width_x: ScaledPixels,
+                            width_y: ScaledPixels| {
+            if radius.0 > 0. && shape.exponent() < 1.0 {
+                point(radius + width_x, radius + width_y)
+            } else {
+                point(
+                    width_x.max(radius - (radius - width_x) * cos),
+                    width_y.max(radius - (radius - width_y) * sin),
+                )
+            }
         };
 
         let radii = &quad.corner_radii;
+        let shapes = &quad.corner_shapes;
         let widths = &quad.border_widths;
-        let top_left = corner_inset(radii.top_left, widths.left, widths.top);
-        let top_right = corner_inset(radii.top_right, widths.right, widths.top);
-        let bottom_right = corner_inset(radii.bottom_right, widths.right, widths.bottom);
-        let bottom_left = corner_inset(radii.bottom_left, widths.left, widths.bottom);
+        let top_left = corner_inset(radii.top_left, shapes.top_left, widths.left, widths.top);
+        let top_right = corner_inset(radii.top_right, shapes.top_right, widths.right, widths.top);
+        let bottom_right = corner_inset(
+            radii.bottom_right,
+            shapes.bottom_right,
+            widths.right,
+            widths.bottom,
+        );
+        let bottom_left = corner_inset(
+            radii.bottom_left,
+            shapes.bottom_left,
+            widths.left,
+            widths.bottom,
+        );
 
         let antialias_inset = point(ScaledPixels(1.0), ScaledPixels(1.0));
         Bounds::from_corners(
@@ -5319,6 +5344,7 @@ impl Window {
             background: quad.background.opacity(opacity),
             border_color: quad.border_color.opacity(opacity),
             corner_radii,
+            corner_shapes: quad.corner_shapes,
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
         };
@@ -5665,6 +5691,7 @@ impl Window {
                 grayscale: false.into(),
                 bounds,
                 corner_radii: Default::default(),
+                corner_shapes: Default::default(),
                 content_mask: state.content_mask,
                 tile,
                 opacity: self.element_opacity,
@@ -5771,11 +5798,16 @@ impl Window {
     ///
     /// The visible region rendered is `bounds.intersect(&image_bounds)`, with `corner_radii`
     /// applied to `bounds`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "matches existing paint_image parameters"
+    )]
     pub fn paint_image(
         &mut self,
         bounds: Bounds<Pixels>,
         image_bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
+        corner_shapes: Corners<CornerShape>,
         data: Arc<RenderImage>,
         frame_index: usize,
         grayscale: bool,
@@ -5874,6 +5906,7 @@ impl Window {
             bounds: visible_bounds_snapped,
             content_mask,
             corner_radii,
+            corner_shapes,
             tile: sub_tile,
             opacity,
         });
@@ -8787,6 +8820,8 @@ pub struct PaintQuad {
     pub bounds: Bounds<Pixels>,
     /// The radii of the quad's corners.
     pub corner_radii: Corners<Pixels>,
+    /// The shapes of the quad's corners.
+    pub corner_shapes: Corners<CornerShape>,
     /// The background color of the quad.
     pub background: Background,
     /// The widths of the quad's borders.
@@ -8802,6 +8837,14 @@ impl PaintQuad {
     pub fn corner_radii(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
         PaintQuad {
             corner_radii: corner_radii.into(),
+            ..self
+        }
+    }
+
+    /// Sets the corner shapes of the quad.
+    pub fn corner_shapes(self, corner_shapes: impl Into<Corners<CornerShape>>) -> Self {
+        PaintQuad {
+            corner_shapes: corner_shapes.into(),
             ..self
         }
     }
@@ -8843,6 +8886,7 @@ pub fn quad(
     PaintQuad {
         bounds,
         corner_radii: corner_radii.into(),
+        corner_shapes: Corners::default(),
         background: background.into(),
         border_widths: border_widths.into(),
         border_color: border_color.into(),
@@ -8855,6 +8899,7 @@ pub fn fill(bounds: impl Into<Bounds<Pixels>>, background: impl Into<Background>
     PaintQuad {
         bounds: bounds.into(),
         corner_radii: (0.).into(),
+        corner_shapes: Corners::default(),
         background: background.into(),
         border_widths: (0.).into(),
         border_color: transparent_black(),
@@ -8871,6 +8916,7 @@ pub fn outline(
     PaintQuad {
         bounds: bounds.into(),
         corner_radii: (0.).into(),
+        corner_shapes: Corners::default(),
         background: transparent_black().into(),
         border_widths: (1.).into(),
         border_color: border_color.into(),
@@ -11726,6 +11772,7 @@ mod tests {
                     window.paint_drop_shadows(
                         bounds,
                         Default::default(),
+                        Default::default(),
                         std::slice::from_ref(&shadow),
                     );
                     assert_eq!(
@@ -11742,11 +11789,16 @@ mod tests {
             let shape_bounds =
                 (bounds + collapsed_shadow.offset).dilate(collapsed_shadow.spread_radius);
             let count = window.flatten_painted_scene().len();
-            window.paint_drop_shadows(bounds, Default::default(), &[collapsed_shadow]);
+            window.paint_drop_shadows(
+                bounds,
+                Default::default(),
+                Default::default(),
+                &[collapsed_shadow],
+            );
             assert_eq!(window.flatten_painted_scene().len(), count);
             assert!(window.cover_bounds(shape_bounds).is_empty());
 
-            window.paint_drop_shadows(bounds, Default::default(), &[shadow]);
+            window.paint_drop_shadows(bounds, Default::default(), Default::default(), &[shadow]);
             assert_eq!(window.flatten_painted_scene().len(), count + 1);
         });
     }
@@ -11764,7 +11816,12 @@ mod tests {
                         .spread_radius(spread_radius)
                         .inset();
                     window.clear_painted_scene();
-                    window.paint_inset_shadows(bounds, Default::default(), &[shadow]);
+                    window.paint_inset_shadows(
+                        bounds,
+                        Default::default(),
+                        Default::default(),
+                        &[shadow],
+                    );
                     let scale = window.scale_factor();
                     let shadows = &window.flatten_painted_scene().shadows;
                     assert_eq!(shadows.len(), 1);
@@ -11798,10 +11855,16 @@ mod tests {
                 let radii = Corners::all(radius);
                 let shadow = crate::BoxShadow::new(px(0.), px(0.), crate::red());
                 window.clear_painted_scene();
-                window.paint_drop_shadows(bounds, radii, &[shadow.clone().spread_radius(outward)]);
+                window.paint_drop_shadows(
+                    bounds,
+                    radii,
+                    Default::default(),
+                    &[shadow.clone().spread_radius(outward)],
+                );
                 window.paint_inset_shadows(
                     bounds,
                     radii,
+                    Default::default(),
                     &[shadow.spread_radius(-outward).inset()],
                 );
                 let scale = window.scale_factor();
